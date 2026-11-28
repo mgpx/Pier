@@ -617,6 +617,26 @@ const UPDATER_BIN: &str = "/usr/local/sbin/pier-update";
 const UPDATER_STATUS: &str = "/var/lib/pier-updater/status.json";
 const UPDATER_LOG: &str = "/var/lib/pier-updater/last.log";
 
+/// Refuses application-initiated self-updates when the administrator set
+/// `PIER_DISABLE_SELF_UPDATE`. Checked before anything is downloaded, staged
+/// or requested, so it covers every path behind `update_now`: the root
+/// updater request, the helper swap and the direct swap.
+fn ensure_self_update_allowed(config: &crate::config::PierConfig) -> AppResult<()> {
+    if config.disable_self_update {
+        tracing::warn!("self-update request rejected: PIER_DISABLE_SELF_UPDATE is set");
+        return Err(AppError::Forbidden(crate::i18n::te(
+            "errors.system.self_update_disabled",
+        )));
+    }
+    Ok(())
+}
+
+/// `self_update` block for update-check / update-status: only whether the
+/// panel may install updates — never the raw environment.
+fn self_update_capability(config: &crate::config::PierConfig) -> serde_json::Value {
+    serde_json::json!({ "enabled": !config.disable_self_update })
+}
+
 /// True when the root self-updater is installed and armed.
 async fn updater_active() -> bool {
     if !std::path::Path::new(UPDATER_BIN).exists() {
@@ -637,7 +657,7 @@ fn tail_lines(text: &str, n: usize) -> String {
 }
 
 /// GET /api/v1/system/update-status — progress of the root self-updater.
-pub async fn update_status() -> AppResult<impl IntoResponse> {
+pub async fn update_status(State(state): State<SharedState>) -> AppResult<impl IntoResponse> {
     let status: serde_json::Value = tokio::fs::read_to_string(UPDATER_STATUS)
         .await
         .ok()
@@ -653,6 +673,7 @@ pub async fn update_status() -> AppResult<impl IntoResponse> {
         "pending": std::path::Path::new(UPDATE_REQUEST).exists(),
         "status": status,
         "log_tail": log_tail,
+        "self_update": self_update_capability(&state.config),
     })))
 }
 
@@ -697,8 +718,9 @@ async fn helper_status() -> serde_json::Value {
     }
 }
 
-pub async fn update_check() -> AppResult<impl IntoResponse> {
+pub async fn update_check(State(state): State<SharedState>) -> AppResult<impl IntoResponse> {
     let current_version = env!("CARGO_PKG_VERSION");
+    let self_update = self_update_capability(&state.config);
     let helper = helper_status().await;
     let updater = serde_json::json!({ "active": updater_active().await });
 
@@ -730,6 +752,7 @@ pub async fn update_check() -> AppResult<impl IntoResponse> {
             "current_version": current_version,
             "error": format!("GitHub API returned {}", resp.status()),
             "helper": helper,
+        "self_update": self_update,
             "updater": updater,
         })));
     }
@@ -754,11 +777,12 @@ pub async fn update_check() -> AppResult<impl IntoResponse> {
         ),
         None => {
             return Ok(Json(serde_json::json!({
-                "available": false,
-                "current_version": current_version,
-                "error": "Binary asset not found in release",
-                "helper": helper,
-            })));
+                    "available": false,
+                    "current_version": current_version,
+                    "error": "Binary asset not found in release",
+                    "helper": helper,
+            "self_update": self_update,
+                })));
         }
     };
 
@@ -777,6 +801,7 @@ pub async fn update_check() -> AppResult<impl IntoResponse> {
         "download_url": download_url,
         "size": asset_size,
         "helper": helper,
+        "self_update": self_update,
         "updater": updater,
     })))
 }
@@ -786,7 +811,10 @@ pub async fn update_check() -> AppResult<impl IntoResponse> {
 /// With the root self-updater installed this only drops the request file and
 /// returns `mode: "updater"`; the panel then follows `update-status`. Without
 /// it, falls back to swapping the core binary through pier-net-helper.
-pub async fn update_now() -> AppResult<impl IntoResponse> {
+///
+/// Rejected with 403 when `PIER_DISABLE_SELF_UPDATE` is set.
+pub async fn update_now(State(state): State<SharedState>) -> AppResult<impl IntoResponse> {
+    ensure_self_update_allowed(&state.config)?;
     if updater_active().await {
         tokio::fs::write(UPDATE_REQUEST, chrono::Utc::now().to_rfc3339())
             .await
@@ -990,7 +1018,35 @@ async fn apply_update_direct(staged: &str, bytes: &[u8]) -> AppResult<Json<serde
 
 #[cfg(test)]
 mod updater_tests {
-    use super::tail_lines;
+    use super::{ensure_self_update_allowed, self_update_capability, tail_lines};
+    use crate::config::PierConfig;
+    use crate::error::AppError;
+
+    fn config(disabled: bool) -> PierConfig {
+        let mut c = PierConfig::from_env();
+        c.disable_self_update = disabled;
+        c
+    }
+
+    #[test]
+    fn self_update_allowed_by_default() {
+        assert!(ensure_self_update_allowed(&config(false)).is_ok());
+        assert_eq!(self_update_capability(&config(false))["enabled"], true);
+    }
+
+    #[test]
+    fn self_update_rejected_when_disabled() {
+        match ensure_self_update_allowed(&config(true)) {
+            Err(AppError::Forbidden(_)) => {}
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn capability_reports_disabled_without_leaking_env() {
+        let v = self_update_capability(&config(true));
+        assert_eq!(v, serde_json::json!({ "enabled": false }));
+    }
 
     #[test]
     fn tails_last_lines() {

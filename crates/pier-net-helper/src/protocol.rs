@@ -189,9 +189,80 @@ pub fn inject_private_key(content: &str, private_key: &str) -> Result<String> {
     Ok(out)
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
+/// pier-core's env file. Read (never written) by `SelfUpdate` to honour
+/// `PIER_DISABLE_SELF_UPDATE`; the helper does not load it into its own
+/// environment, so nothing else in it (PIER_SECRET…) reaches the helper.
+pub const PIER_ENV_PATH: &str = "/opt/pier/.env";
+
+#[cfg_attr(not(unix), allow(dead_code))]
+/// Whether an env file's text sets `PIER_DISABLE_SELF_UPDATE` to an enabled
+/// value (`1`/`true`/`yes`/`on`, case-insensitive, optional quotes). The last
+/// assignment wins, like systemd's `EnvironmentFile=`; comments are ignored.
+pub fn self_update_disabled_in(env_text: &str) -> bool {
+    let mut disabled = false;
+    for line in env_text.lines() {
+        let line = line.trim();
+        let Some(value) = line.strip_prefix("PIER_DISABLE_SELF_UPDATE=") else {
+            continue;
+        };
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        disabled = matches!(
+            value.to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        );
+    }
+    disabled
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+/// Gate for `SelfUpdate`. `env_text` is the content of [`PIER_ENV_PATH`], or
+/// `None` when the file does not exist (agent-only nodes) — then nothing was
+/// configured and the default (allowed) applies.
+pub fn check_self_update_allowed(env_text: Option<&str>) -> Result<()> {
+    if env_text.is_some_and(self_update_disabled_in) {
+        return Err(anyhow!(
+            "self-update is disabled on this node (PIER_DISABLE_SELF_UPDATE) — refusing"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn self_update_allowed_without_flag() {
+        assert!(check_self_update_allowed(None).is_ok());
+        assert!(check_self_update_allowed(Some("")).is_ok());
+        assert!(check_self_update_allowed(Some("PIER_PORT=8443\nPIER_SECRET=x\n")).is_ok());
+        assert!(check_self_update_allowed(Some("PIER_DISABLE_SELF_UPDATE=0\n")).is_ok());
+        assert!(check_self_update_allowed(Some("# PIER_DISABLE_SELF_UPDATE=1\n")).is_ok());
+    }
+
+    #[test]
+    fn self_update_refused_with_flag() {
+        for text in [
+            "PIER_DISABLE_SELF_UPDATE=1",
+            "PIER_PORT=1\nPIER_DISABLE_SELF_UPDATE=true\n",
+            "PIER_DISABLE_SELF_UPDATE=\"yes\"",
+            "PIER_DISABLE_SELF_UPDATE='ON'",
+            "  PIER_DISABLE_SELF_UPDATE=1  \r",
+        ] {
+            assert!(check_self_update_allowed(Some(text)).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn last_assignment_wins() {
+        assert!(!self_update_disabled_in(
+            "PIER_DISABLE_SELF_UPDATE=1\nPIER_DISABLE_SELF_UPDATE=0\n"
+        ));
+        assert!(self_update_disabled_in(
+            "PIER_DISABLE_SELF_UPDATE=0\nPIER_DISABLE_SELF_UPDATE=1\n"
+        ));
+    }
 
     #[test]
     fn validate_accepts_well_formed_config() {

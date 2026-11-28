@@ -89,7 +89,7 @@
                     </div>
 
                     <!-- Update Now button -->
-                    <div class="flex items-center justify-between" x-show="!updating && !updateComplete">
+                    <div class="flex items-center justify-between" x-show="!updating && !updateComplete && !selfUpdateDisabled">
                         <div>
                             <p class="text-sm text-gray-900 dark:text-white">{{ t('settings_updates.install_update_label') }}</p>
                             <p class="text-xs text-gray-500 mt-0.5">{{ t('settings_updates.install_update_desc') }}</p>
@@ -139,10 +139,22 @@
                 </div>
             </template>
 
+            <!-- PIER_DISABLE_SELF_UPDATE: the backend refuses to install updates, so
+                 the install action is hidden; version checks keep working. -->
+            <div x-show="selfUpdateDisabled" x-cloak class="border-t border-gray-100 dark:border-gray-800 pt-4">
+                <div class="flex items-start gap-3 bg-blue-50 dark:bg-blue-500/5 border border-blue-200 dark:border-blue-500/20 rounded-lg p-4">
+                    <svg class="w-5 h-5 text-blue-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    <div class="min-w-0">
+                        <p class="text-sm font-medium text-blue-900 dark:text-blue-300">{{ t('settings_updates.self_update_disabled_title') }}</p>
+                        <p class="text-xs text-blue-800 dark:text-blue-400 mt-1">{{ t('settings_updates.self_update_disabled_desc') }}</p>
+                    </div>
+                </div>
+            </div>
+
             <!-- No root self-updater on this node (installed by an older installer):
                  updates from the panel can only swap the core binary, never the
                  helper or the systemd units. One installer run fixes that for good. -->
-            <div x-show="checked && updaterActive === false" x-cloak class="border-t border-gray-100 dark:border-gray-800 pt-4">
+            <div x-show="checked && updaterActive === false && !selfUpdateDisabled" x-cloak class="border-t border-gray-100 dark:border-gray-800 pt-4">
                 <div class="flex items-start gap-3 bg-blue-50 dark:bg-blue-500/5 border border-blue-200 dark:border-blue-500/20 rounded-lg p-4">
                     <svg class="w-5 h-5 text-blue-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                     <div class="min-w-0">
@@ -191,6 +203,7 @@
                     <label class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors"
                            :class="settings.mode === 'auto' ? 'border-blue-300 dark:border-blue-500/40 bg-blue-50/50 dark:bg-blue-500/5' : 'border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50'">
                         <input type="radio" name="update_mode" value="auto" x-model="settings.mode"
+                               :disabled="selfUpdateDisabled"
                                class="mt-0.5 text-blue-600 focus:ring-blue-500">
                         <div>
                             <p class="text-sm font-medium text-gray-900 dark:text-white">{{ t('settings_updates.mode_auto_label') }}</p>
@@ -282,6 +295,9 @@ function updatesPage() {
         // update-check's `updater.active`; null until checked. When true, updates
         // go through the root self-updater and the helper isn't involved.
         updaterActive: null,
+        // PIER_DISABLE_SELF_UPDATE, rendered by the server and refreshed from
+        // update-check's `self_update.enabled`.
+        selfUpdateDisabled: {{ 'true' if self_update_disabled else 'false' }},
 
         // Update install
         updating: false,
@@ -376,9 +392,10 @@ function updatesPage() {
                 const res = await fetch('/api/v1/system/update-check');
                 const r = await res.json().catch(() => ({}));
                 this.updaterActive = r.updater ? r.updater.active === true : false;
+                if (r.self_update) this.selfUpdateDisabled = r.self_update.enabled === false;
                 // The helper only matters when there is no self-updater to
-                // carry the update.
-                if (!this.updaterActive && r.helper && r.helper.reachable === false && r.helper.hint) {
+                // carry the update (and the panel may update at all).
+                if (!this.selfUpdateDisabled && !this.updaterActive && r.helper && r.helper.reachable === false && r.helper.hint) {
                     this.helperWarning = r.helper.hint;
                 }
                 if (!res.ok || r.error) {
@@ -401,6 +418,7 @@ function updatesPage() {
         },
 
         async installUpdate() {
+            if (this.selfUpdateDisabled) return;
             if (!confirm('{{ t('settings_updates.confirm_install') }}')) return;
             this.updating = true;
             this.updateError = '';

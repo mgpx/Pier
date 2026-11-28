@@ -301,6 +301,15 @@ if ! fetch "https://raw.githubusercontent.com/${REPO}/${REF}/scripts/lib-swap.sh
     warn "Could not fetch lib-swap.sh; install.sh will skip swap setup."
 fi
 
+# lib-updater.sh backs PIER_SKIP_UPDATER / PIER_DISABLE_SELF_UPDATE. install.sh
+# refuses to run with either flag set when it is missing, and otherwise keeps
+# the default self-updater behaviour.
+if ! fetch "https://raw.githubusercontent.com/${REPO}/${REF}/scripts/lib-updater.sh" \
+        "${WORK_DIR}/lib-updater.sh"; then
+    rm -f "${WORK_DIR}/lib-updater.sh"
+    warn "Could not fetch lib-updater.sh; PIER_SKIP_UPDATER / PIER_DISABLE_SELF_UPDATE unavailable."
+fi
+
 # ── Step 6: Run install.sh ───────────────────────────────────────────────────
 
 step "Running install.sh..."

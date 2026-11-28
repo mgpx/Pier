@@ -48,8 +48,8 @@ mod imp {
     use tracing::{error, info, warn};
 
     use crate::protocol::{
-        inject_private_key, validate_wg_config, validate_wg_config_no_privkey, Op, Request,
-        Response,
+        check_self_update_allowed, inject_private_key, validate_wg_config,
+        validate_wg_config_no_privkey, Op, Request, Response, PIER_ENV_PATH,
     };
 
     /// Default unix-socket path. Created by the helper; the systemd unit
@@ -318,6 +318,23 @@ mod imp {
         const STAGED: &str = "/opt/pier/data/pier.new";
         const TARGET: &str = "/opt/pier/bin/pier";
         const BACKUP: &str = "/opt/pier/bin/pier.old";
+
+        // PIER_DISABLE_SELF_UPDATE: pier-core already refuses, but this is the
+        // root process that actually swaps the binary, so it checks on its
+        // own — before touching anything. An unreadable env file fails closed.
+        let env_text = match tokio::fs::read_to_string(PIER_ENV_PATH).await {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(anyhow!(
+                    "cannot read {PIER_ENV_PATH} to check PIER_DISABLE_SELF_UPDATE: {e} — refusing"
+                ))
+            }
+        };
+        if let Err(e) = check_self_update_allowed(env_text.as_deref()) {
+            warn!("{e:#}");
+            return Err(e);
+        }
 
         let meta = tokio::fs::metadata(STAGED)
             .await

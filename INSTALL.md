@@ -248,13 +248,74 @@ git pull
 sudo bash scripts/build-from-source.sh
 ```
 
-> A panel update installs the pre-built release binary over a source build. If you run a modified build, update from source only.
+> A panel update installs the pre-built release binary over a source build. If you run a modified build, update from source only — and turn panel updates off as described in [Manually managed installations](#manually-managed-installations-source-builds-forks).
 
 **Rollback** — install a specific release instead of `latest` (database migrations are not undone, so back up `/opt/pier/data` first if you may need this):
 
 ```bash
 curl -fsSL https://pier.team/install | sudo bash -s -- --release-tag v1.4.2
 ```
+
+### Manually managed installations (source builds, forks)
+
+A node running a custom or source-built binary should not let the panel install the official release over it. Two optional environment variables cover that; both default to **off**, so leaving them unset keeps the behaviour above.
+
+| Variable | Level | Default | Effect |
+|---|---|---|---|
+| `PIER_SKIP_UPDATER=1` | installer | off | `install.sh` does not install `pier-updater.path` / `pier-updater.service` / `/usr/local/sbin/pier-update`. On an existing node it stops, disables and removes them and discards a pending update request (logs in `/var/lib/pier-updater/` are kept). Refuses to run while an update is in progress. Not persisted — it applies to that installer run. |
+| `PIER_DISABLE_SELF_UPDATE=1` | runtime (`/opt/pier/.env`) | off | Pier refuses application-initiated self-updates: `POST /api/v1/system/update` returns 403, the root updater ignores queued requests, and `pier-net-helper` refuses to swap the core binary. *Check for Updates* keeps working, and the panel shows *"Self-updates are disabled. This installation is managed manually by the administrator."* instead of the install button. |
+
+Accepted "on" values are `1`, `true`, `yes`, `on`; anything else (or unset) is off. When `PIER_DISABLE_SELF_UPDATE` is passed to `install.sh` it is written to `/opt/pier/.env`; an upgrade that does not pass it keeps the value already there.
+
+| `PIER_SKIP_UPDATER` | `PIER_DISABLE_SELF_UPDATE` | Result |
+|---|---|---|
+| 0 | 0 | Default: one-click updates from the panel |
+| 1 | 0 | No root updater; the panel can still swap the core binary through `pier-net-helper` |
+| 0 | 1 | Updater installed, but every in-panel update is rejected |
+| 1 | 1 | Fully manually managed |
+
+Re-running `install.sh` with a new binary works in every combination.
+
+**Fresh install from a source build:**
+
+```bash
+cargo build --locked --profile release-lowmem \
+  --bin pier --bin pier-agent --bin pier-net-helper -j 1
+
+sudo env \
+  PIER_SKIP_FIREWALL=1 \
+  PIER_SKIP_SWAP=1 \
+  PIER_SKIP_UPDATER=1 \
+  PIER_DISABLE_SELF_UPDATE=1 \
+  bash scripts/install.sh \
+  --binary ./target/release-lowmem/pier
+```
+
+`build-from-source.sh` passes the environment through to `install.sh`, so `sudo env PIER_SKIP_UPDATER=1 PIER_DISABLE_SELF_UPDATE=1 bash scripts/build-from-source.sh` works too.
+
+**Disable self-updates on an existing node** — re-run the installer with both flags as above, or, without reinstalling:
+
+```bash
+echo 'PIER_DISABLE_SELF_UPDATE=1' | sudo tee -a /opt/pier/.env
+sudo systemctl restart pier
+```
+
+**Re-enable self-updates** — run the installer without `PIER_SKIP_UPDATER` and with `PIER_DISABLE_SELF_UPDATE=0` (or remove the line from `/opt/pier/.env` and restart `pier`):
+
+```bash
+sudo env PIER_DISABLE_SELF_UPDATE=0 bash scripts/install.sh --binary ./target/release-lowmem/pier
+```
+
+**Upgrade a manually managed node** — rebuild and re-run the installer; the flags already in `.env` are kept:
+
+```bash
+git pull
+cargo build --locked --profile release-lowmem \
+  --bin pier --bin pier-agent --bin pier-net-helper -j 1
+sudo env PIER_SKIP_UPDATER=1 bash scripts/install.sh --binary ./target/release-lowmem/pier
+```
+
+Pass `PIER_SKIP_UPDATER=1` on every manual run: without it the installer reinstalls the root updater (with `PIER_DISABLE_SELF_UPDATE=1` in `.env` it will still refuse to update).
 
 ---
 

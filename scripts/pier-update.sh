@@ -22,8 +22,9 @@
 
 set -uo pipefail
 
-REQUEST=/opt/pier/data/update-request
-STATE_DIR=/var/lib/pier-updater
+REQUEST="${PIER_UPDATE_REQUEST:-/opt/pier/data/update-request}"
+STATE_DIR="${PIER_UPDATER_STATE_DIR:-/var/lib/pier-updater}"
+PIER_ENV_FILE="${PIER_ENV_FILE:-/opt/pier/.env}"
 STATUS="${STATE_DIR}/status.json"
 LOG="${STATE_DIR}/last.log"
 REPO="${PIER_UPDATE_REPO:-joveptesg/pier}"
@@ -51,6 +52,19 @@ write_status() {
 # keep it to root and the pier group (the panel), not world-readable.
 chown root:pier "$LOG" 2>/dev/null || true
 chmod 640 "$LOG"
+
+# PIER_DISABLE_SELF_UPDATE=1 in pier's .env: this node is managed manually.
+# pier-core already refuses to drop a request, but one may have been queued
+# before the flag was set, or written by something else — never act on it.
+_disabled=$(sed -n 's/^PIER_DISABLE_SELF_UPDATE=//p' "$PIER_ENV_FILE" 2>/dev/null \
+    | tail -n1 | tr -d "\"' \t\r" | tr '[:upper:]' '[:lower:]')
+case "$_disabled" in
+    1 | true | yes | on)
+        echo "[pier-update] ${STARTED} — self-updates are disabled (PIER_DISABLE_SELF_UPDATE); request ignored" >>"$LOG"
+        write_status failed "Self-updates are disabled on this node"
+        exit 0
+        ;;
+esac
 
 write_status running "Downloading the installer"
 echo "[pier-update] ${STARTED} — updating from ${REPO}@${REF}" >>"$LOG"

@@ -222,6 +222,29 @@ mod tests {
     /// Every embedded template must compile (parse) — context-free coverage that
     /// catches a malformed `{{ t(...) }}` in any template, including ones the
     /// render test above doesn't exercise with a tailored context.
+    /// PIER_DISABLE_SELF_UPDATE reaches the updates page as initial Alpine
+    /// state, and the explanatory banner text is rendered.
+    #[test]
+    fn updates_page_reflects_self_update_flag() {
+        let env = init_templates();
+        let tmpl = env
+            .get_template("settings/updates.html")
+            .expect("settings/updates.html loads");
+        for disabled in [false, true] {
+            let html = tmpl
+                .render(minijinja::context! {
+                    user => "admin",
+                    page => "updates",
+                    version => "0.0.0",
+                    self_update_disabled => disabled,
+                })
+                .expect("settings/updates.html renders");
+            assert!(html.contains(&format!("selfUpdateDisabled: {disabled},")));
+            assert!(html.contains("This installation is managed manually by the administrator."));
+            assert!(html.contains("!selfUpdateDisabled"));
+        }
+    }
+
     #[test]
     fn all_templates_parse() {
         let mut env = Environment::new();

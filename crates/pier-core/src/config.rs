@@ -48,6 +48,10 @@ pub struct PierConfig {
     pub tls_cert_dir: PathBuf,
     /// Optional panel hostname, embedded as SAN in the self-signed cert.
     pub panel_domain: Option<String>,
+    /// Reject application-initiated self-updates (manually managed or
+    /// source-built installs). Read-only version checks keep working.
+    /// Env: `PIER_DISABLE_SELF_UPDATE` (default off).
+    pub disable_self_update: bool,
 }
 
 impl PierConfig {
@@ -104,6 +108,9 @@ impl PierConfig {
             tls_mode,
             tls_cert_dir,
             panel_domain,
+            disable_self_update: parse_flag(
+                std::env::var("PIER_DISABLE_SELF_UPDATE").ok().as_deref(),
+            ),
         }
     }
 
@@ -124,4 +131,35 @@ impl PierConfig {
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// Boolean env flag: `1`, `true`, `yes` or `on` (case-insensitive, trimmed)
+/// enable it; unset, empty, `0` or anything else leaves it off.
+pub fn parse_flag(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_flag;
+
+    #[test]
+    fn flag_defaults_off() {
+        assert!(!parse_flag(None));
+        assert!(!parse_flag(Some("")));
+        assert!(!parse_flag(Some("0")));
+        assert!(!parse_flag(Some("false")));
+        assert!(!parse_flag(Some("no")));
+        assert!(!parse_flag(Some("garbage")));
+    }
+
+    #[test]
+    fn flag_enabled_values() {
+        for v in ["1", "true", "TRUE", "yes", "on", " 1 "] {
+            assert!(parse_flag(Some(v)), "{v:?} should enable the flag");
+        }
+    }
 }

@@ -12,7 +12,16 @@
 | `pier.service` | Systemd unit file |
 | `pier-update.sh` | Самообновление из панели: ставится в `/usr/local/sbin/pier-update`, запускается от root через `pier-updater.service`/`.path` и повторяет путь `bootstrap.sh → install.sh` (без apt/Docker и без ufw) |
 | `pier-updater.service`, `pier-updater.path` | Юниты самообновления: `.path` следит за `/opt/pier/data/update-request`, который кладёт панель; статус и лог — `/var/lib/pier-updater/` |
+| `lib-updater.sh` | Хелперы для `PIER_SKIP_UPDATER` / `PIER_DISABLE_SELF_UPDATE` (подключается из install.sh): удаление self-updater, запись флага в `.env` |
+| `test-updater-flags.sh` | Тесты `lib-updater.sh` и guard'а в `pier-update.sh` (без root/systemd, всё во временной папке): `bash scripts/test-updater-flags.sh` |
 | `pier.env.example` | Пример конфигурации |
+
+### Ручное управление обновлениями (source builds / форки)
+
+- `PIER_SKIP_UPDATER=1` (install.sh) — не ставить self-updater; на существующей установке остановить, отключить и удалить `pier-updater.path`/`.service` и `/usr/local/sbin/pier-update`. Не сохраняется между запусками.
+- `PIER_DISABLE_SELF_UPDATE=1` (сохраняется в `/opt/pier/.env`) — панель, `pier-update` и `pier-net-helper` отказываются ставить обновления; проверка версий работает. Без явного значения при апгрейде сохраняется текущее.
+
+Подробности и примеры — в `INSTALL.md` → *Manually managed installations*.
 
 ---
 

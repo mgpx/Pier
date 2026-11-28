@@ -1944,6 +1944,8 @@ settings_updates:
   updater_timeout: "The update did not finish within 30 minutes. Check the server: journalctl -u pier-updater"
   updater_banner_title: "Enable full one-click updates"
   updater_banner_desc: "This server was installed by an older installer, so updates from the panel can replace only the Pier binary, not the helper or system services. Run the installer once over SSH; after that every update from the panel refreshes everything automatically."
+  self_update_disabled_title: "Self-updates are disabled"
+  self_update_disabled_desc: "This installation is managed manually by the administrator. New versions are installed by re-running the installer, not from the panel."
   page_title: Updates
   heading: Updates
   subheading: Manage Pier version and update preferences
@@ -2797,6 +2799,7 @@ errors:
     max_parallel_builds_range: max_parallel_builds must be between %{min} and %{max}
   system:
     invalid_timezone: "Invalid IANA timezone: %{v}"
+    self_update_disabled: "Self-updates are disabled. This installation is managed manually by the administrator."
   pages:
     package_not_found: package %{v}
     login_session_not_found: login session %{v}

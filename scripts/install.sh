@@ -7,6 +7,16 @@ set -euo pipefail
 # Usage:
 #   sudo bash install.sh --binary /path/to/pier
 #   sudo bash install.sh --binary ./target/release/pier
+#
+# Optional environment flags (all default to off / unset):
+#   PIER_SKIP_FIREWALL=1        leave the firewall alone
+#   PIER_SKIP_SWAP=1            don't create the 4 GiB swap floor
+#   PIER_SKIP_RAILPACK=1        don't install railpack
+#   PIER_SKIP_UPDATER=1         don't install the root self-updater; removes a
+#                               previously installed one (installer-level)
+#   PIER_DISABLE_SELF_UPDATE=1  persisted to .env: the panel refuses to install
+#                               releases (runtime-level). =0 re-enables it.
+#                               Left unset, the existing value is kept.
 # ============================================================================
 
 PIER_USER="pier"
@@ -49,6 +59,11 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --binary PATH   Path to compiled pier binary (required)"
             echo "  --port PORT     HTTP listen port (default: 8443)"
+            echo ""
+            echo "Environment (optional):"
+            echo "  PIER_SKIP_UPDATER=1         Skip/remove the in-panel self-updater units"
+            echo "  PIER_DISABLE_SELF_UPDATE=1  Persist: reject application-initiated self-updates"
+            echo "  PIER_SKIP_FIREWALL=1, PIER_SKIP_SWAP=1, PIER_SKIP_RAILPACK=1"
             exit 0
             ;;
         *)
@@ -82,6 +97,20 @@ fi
 # image builds) has an OOM relief valve. Opt out with PIER_SKIP_SWAP=1.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# Self-updater / manual-management helpers (PIER_SKIP_UPDATER,
+# PIER_DISABLE_SELF_UPDATE). Fail closed: if the operator asked for either and
+# the helpers are missing, stop rather than silently install the updater.
+if [[ -f "${SCRIPT_DIR}/lib-updater.sh" ]]; then
+    # shellcheck source=lib-updater.sh
+    source "${SCRIPT_DIR}/lib-updater.sh"
+elif [[ -n "${PIER_SKIP_UPDATER:-}" || -n "${PIER_DISABLE_SELF_UPDATE+x}" ]]; then
+    error "lib-updater.sh not found next to install.sh — required by PIER_SKIP_UPDATER / PIER_DISABLE_SELF_UPDATE"
+else
+    warn "lib-updater.sh not found next to install.sh — using default self-updater behaviour"
+    pier_flag_enabled() { [[ "$1" == "1" ]]; }
+fi
+
 if [[ "${PIER_SKIP_SWAP:-0}" != "1" ]]; then
     if [[ -f "${SCRIPT_DIR}/lib-swap.sh" ]]; then
         # shellcheck source=lib-swap.sh
@@ -410,8 +439,15 @@ fi
 # same bootstrap.sh → install.sh path as a manual `curl | bash`. That is what
 # lets "Update" in the panel refresh the helper and the units too, which the
 # sandboxed pier service can't. Re-installed on every run, so it updates itself.
+#
+# PIER_SKIP_UPDATER=1 (manually managed / source-built installs) skips all of
+# this and removes an updater left by an earlier run. Running the installer
+# again without the flag reinstalls it.
 UPDATER_BIN=/usr/local/sbin/pier-update
-if [[ -f "${SCRIPT_DIR}/pier-update.sh" && -f "${SCRIPT_DIR}/pier-updater.service" \
+if pier_flag_enabled "${PIER_SKIP_UPDATER:-0}"; then
+    remove_self_updater \
+        || error "Could not disable the self-updater while an update is running; retry once it finishes"
+elif [[ -f "${SCRIPT_DIR}/pier-update.sh" && -f "${SCRIPT_DIR}/pier-updater.service" \
         && -f "${SCRIPT_DIR}/pier-updater.path" ]]; then
     # Temp file + rename, never an in-place overwrite: this very script may be
     # running under pier-update right now, and bash reads its script lazily.
@@ -473,6 +509,13 @@ if ! grep -q '^PIER_SECRET=' "$PIER_ENV" 2>/dev/null; then
     info "Generating stable PIER_SECRET"
     SECRET=$(head -c 32 /dev/urandom | base64)
     echo "PIER_SECRET=${SECRET}" >> "$PIER_ENV"
+fi
+
+# ── Persist PIER_DISABLE_SELF_UPDATE (runtime-level) ────────────────────────
+# Written only when given explicitly, so an upgrade without it keeps whatever
+# the administrator configured before.
+if [[ -n "${PIER_DISABLE_SELF_UPDATE+x}" ]]; then
+    persist_disable_self_update "$PIER_ENV"
 fi
 chmod 600 "$PIER_ENV"
 
