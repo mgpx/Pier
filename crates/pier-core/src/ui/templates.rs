@@ -219,9 +219,6 @@ mod tests {
         assert!(modal.contains("No extended description available for this template yet."));
     }
 
-    /// Every embedded template must compile (parse) — context-free coverage that
-    /// catches a malformed `{{ t(...) }}` in any template, including ones the
-    /// render test above doesn't exercise with a tailored context.
     /// PIER_DISABLE_SELF_UPDATE reaches the updates page as initial Alpine
     /// state, and the explanatory banner text is rendered.
     #[test]
@@ -245,6 +242,9 @@ mod tests {
         }
     }
 
+    /// Every embedded template must compile (parse) — context-free coverage that
+    /// catches a malformed `{{ t(...) }}` in any template, including ones the
+    /// render test above doesn't exercise with a tailored context.
     #[test]
     fn all_templates_parse() {
         let mut env = Environment::new();
